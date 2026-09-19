@@ -1,6 +1,6 @@
 # AI Interview Coach
 
-Practice technical interviews with an AI interviewer (Llama 3.3 70B on Groq). Pick a topic and difficulty, answer five questions in a live chat where the interviewer's reply streams in token by token, then get a scored report.
+Practice technical interviews with an AI interviewer (openai/gpt-oss-120b on Groq). Pick a topic and difficulty, answer five questions in a live chat where the interviewer's reply streams in token by token, then get a scored report.
 
 | Layer | Stack | Local URL |
 |-------|-------|-----------|
