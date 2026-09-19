@@ -1,313 +1,393 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { logToServer } from "@/lib/logger";
-import { useRouter } from "next/navigation";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { useEffect, useRef, useState } from "react";
 import {
-  Brain,
-  Sparkles,
-  Code2,
-  FileText,
-  Loader2,
-  ArrowRight,
-} from "lucide-react";
+  generateReport,
+  streamInterview,
+  type Difficulty,
+  type Msg,
+  type Report,
+} from "@/lib/api";
 
-// Strip trailing slashes to prevent double-slash errors (e.g. on Render)
-const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
-).replace(/\/$/, "");
-
-const PRESET_TOPICS = [
-  {
-    id: "python_backend",
-    title: "Python & Backend Systems",
-    queryText: "Python & Backend Systems (FastAPI, Django, concurrency, databases)",
-    description: "FastAPI, Django, databases, concurrency, async, and API design.",
-    icon: Code2,
-    color: "from-blue-600 to-cyan-500",
-  },
-  {
-    id: "react_frontend",
-    title: "React & Frontend Engineering",
-    queryText: "React & Frontend Engineering (Modern React, Next.js, state, performance)",
-    description: "Modern React, Next.js, state management, web performance, and CSS.",
-    icon: Brain,
-    color: "from-cyan-500 to-teal-400",
-  },
-  {
-    id: "system_design",
-    title: "System Design & Architecture",
-    queryText: "System Design & Architecture (Scalability, load balancing, caching)",
-    description: "Scalability, microservices, load balancers, caching, and SQL/NoSQL.",
-    icon: Sparkles,
-    color: "from-violet-600 to-indigo-500",
-  },
-  {
-    id: "algorithms",
-    title: "Data Structures & Algorithms",
-    queryText: "Data Structures & Algorithms (Trees, graphs, dynamic programming, complexity)",
-    description: "Trees, graphs, dynamic programming, sorting, and big-O complexity.",
-    icon: FileText,
-    color: "from-purple-600 to-pink-500",
-  },
+const TOPICS = [
+  "Java & Spring Boot",
+  "Python & Backend Systems",
+  "React & Frontend Engineering",
+  "System Design & Architecture",
+  "Data Structures & Algorithms",
+  "Custom topic",
 ];
+const DIFFICULTIES: Difficulty[] = ["Easy", "Medium", "Hard"];
+const TOTAL_QUESTIONS = 5; // keep in sync with PromptFactory.MAX_QUESTIONS on the backend
 
-export default function HomePage() {
-  const router = useRouter();
-  useEffect(() => {
-    void logToServer("info", "HomePage loaded", "SetupView");
+type Phase = "setup" | "interview" | "report";
 
-    const handleError = (event: ErrorEvent) => {
-      void logToServer("error", event.message || "Uncaught runtime exception", "SetupViewWindow", {
-        filename: event.filename,
-        lineno: event.lineno,
-        colno: event.colno,
-        error: event.error ? String(event.error) : undefined,
-        stack: event.error?.stack || undefined
-      });
-    };
+export default function Home() {
+  const [phase, setPhase] = useState<Phase>("setup");
+  const [topic, setTopic] = useState(TOPICS[0]);
+  const [customTopic, setCustomTopic] = useState("");
+  const [difficulty, setDifficulty] = useState<Difficulty>("Medium");
 
-    const handleRejection = (event: PromiseRejectionEvent) => {
-      void logToServer("error", "Unhandled promise rejection: " + String(event.reason), "SetupViewRejection", {
-        reason: String(event.reason),
-        stack: event.reason?.stack || undefined
-      });
-    };
-
-    window.addEventListener("error", handleError);
-    window.addEventListener("unhandledrejection", handleRejection);
-
-    return () => {
-      window.removeEventListener("error", handleError);
-      window.removeEventListener("unhandledrejection", handleRejection);
-    };
-  }, []);
-  const [topic, setTopic] = useState("");
-  const [difficulty, setDifficulty] = useState<"Easy" | "Medium" | "Hard">("Medium");
+  const [messages, setMessages] = useState<Msg[]>([]);
+  const [input, setInput] = useState("");
+  const [streaming, setStreaming] = useState(false);
+  const [finished, setFinished] = useState(false);
+  const [loadingReport, setLoadingReport] = useState(false);
+  const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [activePreset, setActivePreset] = useState<string | null>(null);
 
-  const selectPreset = (presetId: string, queryText: string) => {
-    setActivePreset(presetId);
-    setTopic(queryText);
-  };
+  const activeTopic = useRef("");
+  const abortRef = useRef<AbortController | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
 
-  const handleCustomTopicChange = (val: string) => {
-    setActivePreset(null);
-    setTopic(val);
-  };
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, loadingReport]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const answered = messages.filter((m) => m.role === "user").length;
+  const resolvedTopic = topic === "Custom topic" ? customTopic.trim() : topic;
+
+  async function runTurn(history: Msg[]) {
     setError(null);
-    void logToServer("info", `Initiating interview. Topic: "${topic.trim()}", Difficulty: "${difficulty}"`, "SetupView");
+    setStreaming(true);
+    setMessages([...history, { role: "assistant", content: "" }]);
 
-    if (!topic.trim()) {
-      setError("Please fill in or select an interview topic.");
-      return;
-    }
-
-    setIsLoading(true);
-
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     try {
-      const response = await fetch(`${API_URL}/api/interview/start`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          topic: topic.trim(),
-          difficulty,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error("Failed to start interview. Server returned " + response.status);
-      }
-
-      const data = await response.json();
-      const firstMessage = encodeURIComponent(data.first_message);
-      const conversationHistory = encodeURIComponent(
-        JSON.stringify(data.conversation_history)
+      const complete = await streamInterview(
+        { topic: activeTopic.current, difficulty, conversation_history: history },
+        (token) =>
+          setMessages((prev) => {
+            const next = [...prev];
+            const last = next[next.length - 1];
+            next[next.length - 1] = { ...last, content: last.content + token };
+            return next;
+          }),
+        ctrl.signal,
       );
-      void logToServer("info", `Interview initiated successfully. Redirecting to /interview`, "SetupView");
-      router.push(
-        `/interview?topic=${encodeURIComponent(topic.trim())}&difficulty=${encodeURIComponent(difficulty)}&firstMessage=${firstMessage}&conversationHistory=${conversationHistory}`
-      );
-    } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      void logToServer("error", `Failed to start interview: ${errorMsg}`, "SetupView", {
-        error: String(err),
-        stack: err instanceof Error ? err.stack : undefined
-      });
+      if (complete) setFinished(true);
+    } catch (e) {
+      if ((e as Error).name === "AbortError") return;
       setError(
-        err instanceof Error
-          ? err.message
-          : "Could not connect to the interview server. Please verify your connection."
+        e instanceof TypeError
+          ? "Can't reach the interview server. If it was idle, it may still be waking up. Try again in a moment."
+          : (e as Error).message,
       );
-      setIsLoading(false);
+      setMessages(history); // drop the empty placeholder so "Try again" can resend
+    } finally {
+      setStreaming(false);
     }
-  };
+  }
+
+  async function startInterview() {
+    if (!resolvedTopic) return;
+    activeTopic.current = resolvedTopic;
+    setFinished(false);
+    setReport(null);
+    setPhase("interview");
+    await runTurn([]);
+  }
+
+  async function sendAnswer() {
+    const text = input.trim();
+    if (!text || streaming || finished) return;
+    setInput("");
+    await runTurn([...messages, { role: "user", content: text }]);
+  }
+
+  async function getReport() {
+    const history = messages.filter((m) => m.content.trim() !== "");
+    setError(null);
+    setLoadingReport(true);
+    try {
+      const r = await generateReport({
+        topic: activeTopic.current,
+        difficulty,
+        conversation_history: history,
+      });
+      setReport(r);
+      setPhase("report");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoadingReport(false);
+    }
+  }
+
+  function reset() {
+    abortRef.current?.abort();
+    setMessages([]);
+    setInput("");
+    setReport(null);
+    setFinished(false);
+    setError(null);
+    setPhase("setup");
+  }
 
   return (
-    <main className="relative min-h-screen flex flex-col items-center justify-center py-16 px-4 md:px-8 overflow-hidden bg-[#030014] text-slate-100">
-      {/* Decorative Blur Spheres */}
-      <div className="absolute top-[-20%] left-[-10%] w-[55vw] h-[55vw] rounded-full bg-violet-950/20 blur-[130px] pointer-events-none" />
-      <div className="absolute bottom-[-10%] right-[-10%] w-[50vw] h-[50vw] rounded-full bg-fuchsia-950/15 blur-[130px] pointer-events-none" />
+    <main className="mx-auto flex min-h-screen max-w-2xl flex-col px-5 py-8 sm:py-12">
+      <header className="mb-8 flex items-baseline justify-between border-b border-rule pb-4">
+        <h1 className="font-serif text-2xl font-medium tracking-tight">Interview Coach</h1>
+        {phase !== "setup" && (
+          <button onClick={reset} className="text-sm text-mute underline-offset-4 hover:text-ink hover:underline">
+            Start over
+          </button>
+        )}
+      </header>
 
-      <div className="w-full max-w-4xl z-10 space-y-12">
-        {/* Main Header */}
-        <header className="text-center space-y-4">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-violet-500/20 bg-violet-950/30 text-violet-300 text-xs font-semibold animate-pulse-slow">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Advanced AI Interview Coach</span>
-          </div>
-          <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white via-slate-200 to-slate-400 text-glow">
-            AI Technical Interview Coach
-          </h1>
-          <p className="text-slate-400 max-w-xl mx-auto text-sm sm:text-base leading-relaxed">
-            Practice real-time technical interviews under pressure. Choose a preset focus domain or specify a custom stack to begin.
-          </p>
-        </header>
-
-        {/* Input Block Panels */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-          {/* Preset Topics Block */}
-          <div className="md:col-span-2 flex flex-col gap-6">
-            <div className="glass-card glow-purple p-6 rounded-2xl flex flex-col gap-5">
-              <div>
-                <h2 className="text-lg font-bold text-white mb-1">Choose Domain Focus</h2>
-                <p className="text-xs text-slate-400">Select one of our tailored tracks or input a custom query below.</p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {PRESET_TOPICS.map((preset) => {
-                  const IconComponent = preset.icon;
-                  const isSelected = activePreset === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => selectPreset(preset.id, preset.queryText)}
-                      className={`text-left p-4 rounded-xl border transition-all duration-300 flex flex-col gap-2 relative overflow-hidden group ${
-                        isSelected
-                          ? "border-violet-500 bg-violet-950/20 shadow-[0_0_20px_-3px_rgba(139,92,246,0.3)]"
-                          : "border-slate-800 bg-slate-900/40 hover:border-slate-700 hover:bg-slate-900/60"
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className={`p-2 rounded-lg bg-gradient-to-br ${preset.color} text-white`}>
-                          <IconComponent className="w-4 h-4" />
-                        </div>
-                        <span className="font-semibold text-sm text-slate-200 group-hover:text-white transition-colors">
-                          {preset.title}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-400 leading-relaxed">{preset.description}</p>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Custom Topic Input */}
-              <div className="space-y-2 pt-2 border-t border-slate-800/80">
-                <Label htmlFor="topic" className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Custom stack / topic
-                </Label>
-                <Input
-                  id="topic"
-                  value={topic}
-                  onChange={(e) => handleCustomTopicChange(e.target.value)}
-                  placeholder="e.g. Kubernetes, React Native state patterns, System Scaling..."
-                  disabled={isLoading}
-                  className="h-11 bg-slate-950/60 border-slate-800 text-slate-200 placeholder-slate-500 focus:border-violet-500 focus:ring-violet-500/20"
-                />
-              </div>
-            </div>
+      {phase === "setup" && (
+        <section className="flex flex-col gap-8">
+          <div>
+            <h2 className="font-serif text-3xl leading-tight sm:text-4xl">
+              Answer five questions. Get a scored review.
+            </h2>
+            <p className="mt-3 max-w-prose text-mute">
+              An AI interviewer asks one question at a time, reacts to your answers, and writes up your strengths,
+              gaps and what to revise.
+            </p>
           </div>
 
-          {/* Difficulty and Start Button Panel */}
-          <div className="flex flex-col gap-6">
-            <div className="glass-card glow-purple p-6 rounded-2xl flex flex-col gap-6 h-full justify-between">
-              <div className="flex flex-col gap-5">
-                <div>
-                  <h2 className="text-lg font-bold text-white mb-1">Sim Settings</h2>
-                  <p className="text-xs text-slate-400">Set difficulty parameters for the AI interviewer.</p>
-                </div>
-
-                <div className="flex flex-col gap-3">
-                  {(["Easy", "Medium", "Hard"] as const).map((level) => {
-                    const levelColors = {
-                      Easy: {
-                        active: "border-emerald-500/50 bg-emerald-950/20 text-emerald-300",
-                        inactive: "hover:border-emerald-900/40 hover:bg-emerald-950/5 text-slate-400 hover:text-emerald-300/80",
-                      },
-                      Medium: {
-                        active: "border-amber-500/50 bg-amber-950/20 text-amber-300",
-                        inactive: "hover:border-amber-900/40 hover:bg-amber-950/5 text-slate-400 hover:text-amber-300/80",
-                      },
-                      Hard: {
-                        active: "border-rose-500/50 bg-rose-950/20 text-rose-300",
-                        inactive: "hover:border-rose-900/40 hover:bg-rose-950/5 text-slate-400 hover:text-rose-300/80",
-                      },
-                    };
-
-                    const isSelected = difficulty === level;
-
-                    return (
-                      <button
-                        key={level}
-                        type="button"
-                        onClick={() => setDifficulty(level)}
-                        className={`py-3 px-4 rounded-xl border text-sm font-semibold text-left transition-all duration-300 ${
-                          isSelected ? levelColors[level].active : "border-slate-800 bg-slate-900/40 " + levelColors[level].inactive
-                        }`}
-                      >
-                        <div className="flex justify-between items-center">
-                          <span>{level} Level</span>
-                          {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-current shadow-[0_0_8px_currentColor]" />}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="space-y-4 pt-4 border-t border-slate-800/80">
-                {error && (
-                  <p className="text-xs text-red-400 leading-normal" role="alert">
-                    {error}
-                  </p>
-                )}
-
-                <Button
-                  onClick={handleSubmit}
-                  disabled={isLoading}
-                  className="w-full py-6 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 text-white font-bold transition-all duration-300 shadow-[0_4px_20px_rgba(139,92,246,0.3)] hover:shadow-[0_4px_25px_rgba(139,92,246,0.45)] hover:scale-[1.01] active:scale-[0.99] flex items-center justify-center gap-2"
+          <fieldset>
+            <legend className="mb-2 text-sm font-medium">Topic</legend>
+            <div className="divide-y divide-rule rounded-md border border-rule bg-sheet">
+              {TOPICS.map((t) => (
+                <label
+                  key={t}
+                  className="flex cursor-pointer items-center gap-3 px-4 py-3 has-[:checked]:bg-white has-[:checked]:font-medium"
                 >
-                  {isLoading ? (
-                    <>
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                      <span>Configuring Coach...</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Begin Interview</span>
-                      <ArrowRight className="w-5 h-5" />
-                    </>
-                  )}
-                </Button>
-              </div>
+                  <input
+                    type="radio"
+                    name="topic"
+                    className="accent-signal"
+                    checked={topic === t}
+                    onChange={() => setTopic(t)}
+                  />
+                  {t}
+                </label>
+              ))}
+            </div>
+            {topic === "Custom topic" && (
+              <input
+                value={customTopic}
+                onChange={(e) => setCustomTopic(e.target.value)}
+                maxLength={200}
+                placeholder="e.g. Kafka exactly-once semantics"
+                className="mt-3 w-full rounded-md border border-rule bg-sheet px-4 py-3"
+              />
+            )}
+          </fieldset>
+
+          <fieldset>
+            <legend className="mb-2 text-sm font-medium">Difficulty</legend>
+            <div className="inline-flex overflow-hidden rounded-md border border-rule bg-sheet">
+              {DIFFICULTIES.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  aria-pressed={difficulty === d}
+                  onClick={() => setDifficulty(d)}
+                  className={`px-5 py-2 text-sm ${difficulty === d ? "bg-ink text-white" : "hover:bg-white"}`}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
+          <div>
+            <button
+              onClick={startInterview}
+              disabled={!resolvedTopic}
+              className="rounded-md bg-signal px-6 py-3 font-medium text-white hover:bg-[#1a3bb3] disabled:opacity-40"
+            >
+              Start interview
+            </button>
+          </div>
+        </section>
+      )}
+
+      {phase === "interview" && (
+        <section className="flex flex-1 flex-col">
+          <div className="mb-6">
+            <div className="flex items-baseline justify-between text-sm text-mute">
+              <span>
+                {activeTopic.current}, {difficulty}
+              </span>
+              <span>
+                {Math.min(answered, TOTAL_QUESTIONS)} of {TOTAL_QUESTIONS} answered
+              </span>
+            </div>
+            <div className="mt-2 h-1 rounded bg-rule" role="progressbar" aria-valuemin={0} aria-valuemax={TOTAL_QUESTIONS} aria-valuenow={Math.min(answered, TOTAL_QUESTIONS)}>
+              <div
+                className="h-1 rounded bg-signal transition-[width]"
+                style={{ width: `${(Math.min(answered, TOTAL_QUESTIONS) / TOTAL_QUESTIONS) * 100}%` }}
+              />
             </div>
           </div>
-        </div>
 
-        <p className="text-center text-xs text-slate-500">
-          Powered by AI. Built for frontend and backend diagnostics.
-        </p>
-      </div>
+          <div className="flex flex-1 flex-col gap-6" aria-live="polite">
+            {messages.map((m, i) => {
+              const isLast = i === messages.length - 1;
+              return m.role === "assistant" ? (
+                <p
+                  key={i}
+                  className={`whitespace-pre-wrap font-serif text-[1.15rem] leading-relaxed ${
+                    streaming && isLast ? "caret" : ""
+                  }`}
+                >
+                  {m.content}
+                </p>
+              ) : (
+                <p key={i} className="ml-6 whitespace-pre-wrap border-l-2 border-signal pl-4 leading-relaxed text-ink/90">
+                  {m.content}
+                </p>
+              );
+            })}
+
+            {error && (
+              <div role="alert" className="rounded-md border border-fail/40 bg-fail/5 px-4 py-3 text-sm text-fail">
+                <p>{error}</p>
+                {!loadingReport && !finished && (
+                  <button onClick={() => runTurn(messages)} className="mt-2 font-medium underline underline-offset-4">
+                    Try again
+                  </button>
+                )}
+              </div>
+            )}
+            <div ref={bottomRef} />
+          </div>
+
+          <div className="sticky bottom-0 -mx-5 mt-6 border-t border-rule bg-paper px-5 pb-4 pt-4">
+            {finished ? (
+              <div className="flex items-center justify-between gap-4">
+                <p className="text-sm text-mute">The interview is finished.</p>
+                <button
+                  onClick={getReport}
+                  disabled={loadingReport}
+                  className="rounded-md bg-signal px-5 py-2.5 font-medium text-white disabled:opacity-50"
+                >
+                  {loadingReport ? "Writing your report…" : "Get my report"}
+                </button>
+              </div>
+            ) : (
+              <>
+                <textarea
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      sendAnswer();
+                    }
+                  }}
+                  rows={3}
+                  maxLength={4000}
+                  disabled={streaming}
+                  placeholder="Type your answer. Enter to send, Shift+Enter for a new line."
+                  className="w-full resize-none rounded-md border border-rule bg-sheet px-4 py-3 disabled:opacity-60"
+                />
+                <div className="mt-3 flex items-center justify-between">
+                  <button
+                    onClick={getReport}
+                    disabled={answered === 0 || streaming || loadingReport}
+                    className="text-sm text-mute underline-offset-4 hover:text-ink hover:underline disabled:opacity-40 disabled:hover:no-underline"
+                  >
+                    {loadingReport ? "Writing your report…" : "End early and get report"}
+                  </button>
+                  <button
+                    onClick={sendAnswer}
+                    disabled={!input.trim() || streaming}
+                    className="rounded-md bg-signal px-5 py-2.5 font-medium text-white disabled:opacity-40"
+                  >
+                    Send answer
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+      )}
+
+      {phase === "report" && report && <ReportView report={report} topic={activeTopic.current} difficulty={difficulty} onRestart={reset} />}
     </main>
+  );
+}
+
+function ReportView({
+  report,
+  topic,
+  difficulty,
+  onRestart,
+}: {
+  report: Report;
+  topic: string;
+  difficulty: Difficulty;
+  onRestart: () => void;
+}) {
+  const pass = report.recommendation === "Pass";
+  const revise = report.revision_areas
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  return (
+    <section className="flex flex-col gap-8">
+      <div>
+        <p className="text-sm text-mute">
+          {topic}, {difficulty}
+        </p>
+        <p className="mt-2 font-serif text-2xl leading-snug sm:text-3xl">{report.verdict}</p>
+      </div>
+
+      <div className="flex items-center gap-5 border-y border-rule py-5">
+        <div className="min-w-[6.5rem]">
+          <span className="font-serif text-4xl">{report.score}</span>
+          <span className="text-mute"> / 100</span>
+        </div>
+        <div
+          className="h-2 flex-1 rounded bg-rule"
+          role="meter"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={report.score}
+          aria-label="Score"
+        >
+          <div className={`h-2 rounded ${pass ? "bg-pass" : "bg-fail"}`} style={{ width: `${report.score}%` }} />
+        </div>
+        <span className={`rounded border px-3 py-1 text-sm font-medium ${pass ? "border-pass text-pass" : "border-fail text-fail"}`}>
+          {report.recommendation}
+        </span>
+      </div>
+
+      <div>
+        <h3 className="mb-1 font-medium">What went well</h3>
+        <p className="max-w-prose leading-relaxed text-ink/90">{report.strengths}</p>
+      </div>
+      <div>
+        <h3 className="mb-1 font-medium">Where you lost points</h3>
+        <p className="max-w-prose leading-relaxed text-ink/90">{report.weaknesses}</p>
+      </div>
+      {revise.length > 0 && (
+        <div>
+          <h3 className="mb-2 font-medium">Revise next</h3>
+          <ul className="flex flex-wrap gap-2">
+            {revise.map((r) => (
+              <li key={r} className="rounded border border-rule bg-sheet px-3 py-1 text-sm">
+                {r}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div>
+        <button onClick={onRestart} className="rounded-md bg-signal px-6 py-3 font-medium text-white">
+          Start a new interview
+        </button>
+      </div>
+    </section>
   );
 }
