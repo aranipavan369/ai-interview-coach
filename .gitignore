@@ -18,3 +18,5 @@ frontend/next-env.d.ts
 *.iml
 .vscode/
 .DS_Store
+__pycache__/
+.pytest_cache/
