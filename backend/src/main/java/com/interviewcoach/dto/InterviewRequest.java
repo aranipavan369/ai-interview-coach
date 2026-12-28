@@ -10,4 +10,10 @@ import java.util.List;
 public record InterviewRequest(
         @NotBlank @Size(max = 200) String topic,
         @NotBlank @Pattern(regexp = "Easy|Medium|Hard", message = "must be Easy, Medium or Hard") String difficulty,
-        @NotNull @Size(max = 60) List<@Valid ChatMessage> conversationHistory) {}
+        @NotNull @Size(max = 60) List<@Valid ChatMessage> conversationHistory,
+        @Size(max = 36) String contextId) {
+
+    public InterviewRequest(String topic, String difficulty, List<ChatMessage> conversationHistory) {
+        this(topic, difficulty, conversationHistory, null);
+    }
+}

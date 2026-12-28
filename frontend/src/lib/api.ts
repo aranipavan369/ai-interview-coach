@@ -8,7 +8,18 @@ export type InterviewPayload = {
   topic: string;
   difficulty: Difficulty;
   conversation_history: Msg[];
+  context_id?: string;
 };
+
+export async function uploadContext(resume: string, jobDescription: string): Promise<string> {
+  const res = await fetch(`${BACKEND_URL}/api/context`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ resume, job_description: jobDescription }),
+  });
+  if (!res.ok) throw new Error(await readError(res));
+  return (await res.json()).context_id;
+}
 
 export type Report = {
   score: number;

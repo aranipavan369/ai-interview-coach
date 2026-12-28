@@ -21,6 +21,10 @@ groq:
   model: openai/gpt-oss-120b
   timeout: 30s
 
+rag:
+  # Empty disables resume/JD grounding.
+  url: ${RAG_URL:}
+
 app:
   # Comma-separated list, no trailing slashes.
   cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}

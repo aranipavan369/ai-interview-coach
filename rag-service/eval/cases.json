@@ -1,0 +1,29 @@
+{
+ "resume": "Payments project\nBuilt a payments API in Java with idempotency keys to stop duplicate charges. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review.\nCaching project\nAdded Redis caching to a product catalogue, with TTL based invalidation. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review.\nStreaming project\nConsumed Kafka topics for order events and handled consumer group rebalancing. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review.\nFrontend project\nCreated a React dashboard with server side pagination. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review.\nInfra project\nProvisioned cloud resources with Terraform and deployed on Kubernetes. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review.\nTesting project\nWrote JUnit and Mockito tests and set up GitHub Actions. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review. Worked with the team on design reviews, on-call support, documentation and code review.",
+ "cases": [
+  {
+   "query": "How did you prevent double billing?",
+   "expect": "idempotency"
+  },
+  {
+   "query": "Tell me about cache invalidation",
+   "expect": "TTL"
+  },
+  {
+   "query": "What happens when a consumer joins the group?",
+   "expect": "rebalancing"
+  },
+  {
+   "query": "How did you page through large tables in the UI?",
+   "expect": "pagination"
+  },
+  {
+   "query": "How do you manage infrastructure as code?",
+   "expect": "Terraform"
+  },
+  {
+   "query": "How is your code verified before merge?",
+   "expect": "Mockito"
+  }
+ ]
+}

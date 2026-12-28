@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test;
 class InterviewServiceTest {
 
     private final LlmClient llm = mock(LlmClient.class);
-    private final InterviewService service = new InterviewService(llm);
+    private final InterviewService service = new InterviewService(llm, mock(RagClient.class));
 
     private static InterviewRequest request(int answered) {
         List<ChatMessage> history = new ArrayList<>();

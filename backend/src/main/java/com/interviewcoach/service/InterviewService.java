@@ -19,8 +19,18 @@ public class InterviewService {
 
     private final LlmClient llm;
 
-    public InterviewService(LlmClient llm) {
+    private final RagClient rag;
+
+    public InterviewService(LlmClient llm, RagClient rag) {
         this.llm = llm;
+        this.rag = rag;
+    }
+
+    private List<ChatMessage> messages(InterviewRequest r) {
+        List<ChatMessage> h = r.conversationHistory();
+        StringBuilder query = new StringBuilder(r.topic());
+        h.subList(Math.max(0, h.size() - 2), h.size()).forEach(m -> query.append('\n').append(m.content()));
+        return PromptFactory.interviewMessages(r, rag.retrieve(r.contextId(), query.toString()));
     }
 
     /** A non-empty history must end with the candidate's answer. */
@@ -33,7 +43,7 @@ public class InterviewService {
 
     public InterviewResponse next(InterviewRequest r) {
         validate(r);
-        String raw = llm.complete(PromptFactory.interviewMessages(r), TEMPERATURE, MAX_TOKENS, false);
+        String raw = llm.complete(messages(r), TEMPERATURE, MAX_TOKENS, false);
         boolean complete = raw.contains(COMPLETE_MARKER) || PromptFactory.answered(r) >= MAX_QUESTIONS;
         return new InterviewResponse(raw.replace(COMPLETE_MARKER, "").trim(), complete);
     }
@@ -42,7 +52,7 @@ public class InterviewService {
     public boolean stream(InterviewRequest r, Consumer<String> onToken) {
         validate(r);
         MarkerFilter filter = new MarkerFilter();
-        llm.stream(PromptFactory.interviewMessages(r), TEMPERATURE, MAX_TOKENS, token -> {
+        llm.stream(messages(r), TEMPERATURE, MAX_TOKENS, token -> {
             String out = filter.accept(token);
             if (!out.isEmpty()) {
                 onToken.accept(out);

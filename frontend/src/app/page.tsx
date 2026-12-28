@@ -7,6 +7,7 @@ import {
   type Difficulty,
   type Msg,
   type Report,
+  uploadContext,
 } from "@/lib/api";
 
 const TOPICS = [
@@ -36,6 +37,10 @@ export default function Home() {
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [resume, setResume] = useState("");
+  const [jobDescription, setJobDescription] = useState("");
+  const [starting, setStarting] = useState(false);
+  const contextId = useRef<string | undefined>(undefined);
   const activeTopic = useRef("");
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -58,7 +63,7 @@ export default function Home() {
     abortRef.current = ctrl;
     try {
       const complete = await streamInterview(
-        { topic: activeTopic.current, difficulty, conversation_history: history },
+        { topic: activeTopic.current, difficulty, conversation_history: history, context_id: contextId.current },
         (token) =>
           setMessages((prev) => {
             const next = [...prev];
@@ -83,7 +88,20 @@ export default function Home() {
   }
 
   async function startInterview() {
-    if (!resolvedTopic) return;
+    if (!resolvedTopic || starting) return;
+    setError(null);
+    contextId.current = undefined;
+    if (resume.trim() || jobDescription.trim()) {
+      setStarting(true);
+      try {
+        contextId.current = await uploadContext(resume, jobDescription);
+      } catch (e) {
+        setError((e as Error).message);
+        return;
+      } finally {
+        setStarting(false);
+      }
+    }
     activeTopic.current = resolvedTopic;
     setFinished(false);
     setReport(null);
@@ -197,10 +215,33 @@ export default function Home() {
             </div>
           </fieldset>
 
+          <label className="text-sm font-medium">
+            Your resume (optional, stored temporarily)
+            <textarea
+              value={resume}
+              onChange={(e) => setResume(e.target.value)}
+              rows={4}
+              maxLength={20000}
+              className="mt-2 w-full rounded-md border border-rule bg-sheet px-4 py-3 font-normal"
+            />
+          </label>
+          <label className="text-sm font-medium">
+            Job description (optional, stored temporarily)
+            <textarea
+              value={jobDescription}
+              onChange={(e) => setJobDescription(e.target.value)}
+              rows={4}
+              maxLength={20000}
+              className="mt-2 w-full rounded-md border border-rule bg-sheet px-4 py-3 font-normal"
+            />
+          </label>
+
+          {error && <p role="alert" className="text-sm text-fail">{error}</p>}
+
           <div>
             <button
               onClick={startInterview}
-              disabled={!resolvedTopic}
+              disabled={!resolvedTopic || starting}
               className="rounded-md bg-signal px-6 py-3 font-medium text-white hover:bg-[#1a3bb3] disabled:opacity-40"
             >
               Start interview
